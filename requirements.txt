@@ -1,0 +1,15 @@
+# Core dependencies
+openai-whisper==20231117
+torch>=2.0.0
+torchaudio
+transformers>=4.35.0
+sentencepiece  # Required for M2M100
+sacremoses  # Required for Helsinki-NLP models
+
+# Audio processing
+numpy
+scipy
+PyAudioWPatch>=0.2.12.6  # Windows system audio capture
+
+# Additional utilities
+colorama  # For colored terminal output on Windows
