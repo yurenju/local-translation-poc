@@ -9,9 +9,13 @@ import numpy as np
 import torch
 import whisper
 import pyaudiowpatch as pyaudio
-from transformers import M2M100ForConditionalGeneration, M2M100Tokenizer
+from transformers import AutoTokenizer, AutoModelForSeq2SeqLM
 from colorama import init, Fore, Style
 import os
+import warnings
+
+# 抑制警告
+warnings.filterwarnings("ignore")
 
 # Force NVIDIA GPU
 os.environ['CUDA_DEVICE_ORDER'] = 'PCI_BUS_ID'
@@ -54,17 +58,20 @@ class RealTimeTranslator:
         self.audio = pyaudio.PyAudio()
         
         print(f"{Fore.YELLOW}載入 Whisper 模型...{Style.RESET_ALL}")
-        self.whisper_model = whisper.load_model("medium", device=self.device)
+        self.whisper_model = whisper.load_model("base", device=self.device)  # 使用 base 加快載入
         
-        print(f"{Fore.YELLOW}載入翻譯模型...{Style.RESET_ALL}")
-        self.tokenizer = M2M100Tokenizer.from_pretrained("facebook/m2m100_418M")  # Using smaller model for faster loading
-        self.translation_model = M2M100ForConditionalGeneration.from_pretrained(
-            "facebook/m2m100_418M"
-        ).to(self.device)
+        print(f"{Fore.YELLOW}載入 NLLB 翻譯模型（支援繁體中文）...{Style.RESET_ALL}")
+        # 使用 NLLB-200 distilled 版本（較小但仍然準確）
+        model_name = "facebook/nllb-200-distilled-600M"
+        self.tokenizer = AutoTokenizer.from_pretrained(model_name)
+        self.translation_model = AutoModelForSeq2SeqLM.from_pretrained(model_name).to(self.device)
         
-        # Set target language to Traditional Chinese (zh_TW)
-        # M2M100 支援: zh (簡體), zh_CN (簡體), zh_TW (繁體)
-        self.tokenizer.tgt_lang = "zh"  # 預設使用 zh，稍後會嘗試 zh_TW
+        # NLLB 語言代碼
+        # 來源語言：eng_Latn (英文), jpn_Jpan (日文)
+        # 目標語言：zho_Hant (繁體中文)
+        self.target_lang = "zho_Hant"
+        
+        print(f"{Fore.GREEN}模型載入完成！目標語言：繁體中文{Style.RESET_ALL}")
         
     def get_audio_devices(self):
         """Get available audio devices"""
@@ -195,12 +202,12 @@ class RealTimeTranslator:
                 language = result.get('language', 'unknown')
                 
                 if text:
-                    print(f"{Fore.WHITE}[原文] {text}{Style.RESET_ALL}")
+                    print(f"{Fore.WHITE}[原文-{language}] {text}{Style.RESET_ALL}")
                     
                     # Translate based on detected language
                     if language in ['en', 'ja']:
                         translated_text = self.translate(text, language)
-                        print(f"{Fore.GREEN}[翻譯] {translated_text}{Style.RESET_ALL}")
+                        print(f"{Fore.GREEN}[繁體中文] {translated_text}{Style.RESET_ALL}")
                         print()
                     
             except queue.Empty:
@@ -209,27 +216,33 @@ class RealTimeTranslator:
                 print(f"{Fore.RED}處理錯誤: {e}{Style.RESET_ALL}")
     
     def translate(self, text, source_lang):
-        """Translate text to Chinese"""
+        """使用 NLLB 翻譯成繁體中文"""
         try:
-            # Set source language
-            if source_lang == 'ja':
-                self.tokenizer.src_lang = "ja"
+            # 設定來源語言代碼
+            if source_lang == 'en':
+                src_lang = "eng_Latn"
+            elif source_lang == 'ja':
+                src_lang = "jpn_Jpan"
             else:
-                self.tokenizer.src_lang = "en"
+                return "不支援的語言"
             
-            # Tokenize
+            # 設定 tokenizer 的語言
+            self.tokenizer.src_lang = src_lang
+            
+            # 編碼輸入文字
             encoded = self.tokenizer(text, return_tensors="pt", padding=True, truncation=True, max_length=512)
             encoded = {k: v.to(self.device) for k, v in encoded.items()}
             
-            # Generate translation
+            # 生成翻譯
+            # NLLB 使用 convert_tokens_to_ids 而不是 lang_code_to_id
             with torch.no_grad():
                 generated_tokens = self.translation_model.generate(
                     **encoded,
-                    forced_bos_token_id=self.tokenizer.get_lang_id("zh"),
+                    forced_bos_token_id=self.tokenizer.convert_tokens_to_ids(self.target_lang),
                     max_length=512
                 )
             
-            # Decode
+            # 解碼翻譯結果
             translated = self.tokenizer.batch_decode(generated_tokens, skip_special_tokens=True)[0]
             return translated
             
@@ -262,8 +275,9 @@ class RealTimeTranslator:
             print(f"{Fore.CYAN}程式已結束{Style.RESET_ALL}")
 
 def main():
-    print(f"{Fore.CYAN}=== 即時語音翻譯工具 ==={Style.RESET_ALL}")
+    print(f"{Fore.CYAN}=== 即時語音翻譯工具（繁體中文版）==={Style.RESET_ALL}")
     print(f"{Fore.YELLOW}支援語言: 英文、日文 → 繁體中文{Style.RESET_ALL}")
+    print(f"{Fore.YELLOW}使用 NLLB-200 模型，直接輸出繁體中文{Style.RESET_ALL}")
     print(f"{Fore.YELLOW}按 Ctrl+C 停止程式{Style.RESET_ALL}\n")
     
     translator = RealTimeTranslator()
